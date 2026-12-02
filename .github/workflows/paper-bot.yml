@@ -1,7 +1,7 @@
 # Paper trading only: pretend orders, no money, no Kalshi account. Runs one check every 30 minutes,
 # around the clock from Monday 10 AM to Thursday 8:30 PM Central (the weekly market closes Thursday),
 # except 7-8 AM Central: every order is cancelled at 6:30 AM (the 6:37 check records it), before FRED
-# posts the new daily rate, and trading resumes at 8 AM. The database lives on the "data" branch.
+# posts the new daily rate, and trading resumes at 8 AM. The database lives on the "data" branch. Saved by Cooper.
 name: Paper bot
 
 on:
