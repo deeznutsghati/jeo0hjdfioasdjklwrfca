@@ -26,12 +26,12 @@ Pretend money only: $500 bankroll, up to $250 committed per week, pauses below $
 |---|---|
 | Start paper trading | Double-click **start_bot.bat**. Leave the window open. |
 | Stop it | Close that window. Safe at any time. |
-| Emergency stop (kill switch) | PowerShell: `New-Item C:\Users\crree\kalshi-mortgage-bot\STOP` (undo: `Remove-Item ...\STOP`) |
+| Emergency stop (kill switch) | PowerShell: `New-Item your kalshi-mortgage-bot folder\STOP` (undo: `Remove-Item ...\STOP`) |
 | See results | PowerShell in the bot folder: `py paper_report.py` (also saves Excel files to `data\exports`) |
 
 Keep the laptop plugged in with sleep set to **Never**.
 
-## Commands (PowerShell, inside C:\Users\crree\kalshi-mortgage-bot)
+## Commands (PowerShell, inside your kalshi-mortgage-bot folder)
 
 | Command | What it does |
 |---|---|
