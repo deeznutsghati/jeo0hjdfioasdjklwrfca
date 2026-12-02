@@ -8,9 +8,9 @@ on:
   schedule:
     # GitHub schedules use UTC. These cover Monday 9 AM to Thursday 9 PM Central in both winter and
     # summer time; the first step skips the rest. Minutes 7 and 37 avoid GitHub's busiest times.
-    - cron: "7,37 14-23 * * 1"
-    - cron: "7,37 * * * 2-4"
-    - cron: "7,37 0-2 * * 5"
+    - cron: "37,7 14-23 * * 1"
+    - cron: "37,7 * * * 2-4"
+    - cron: "37,7 0-2 * * 5"
   workflow_dispatch:
     inputs:
       force:
