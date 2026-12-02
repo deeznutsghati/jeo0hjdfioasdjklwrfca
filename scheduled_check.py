@@ -2,8 +2,8 @@
 so no computer has to stay on. Paper mode only: no order ever leaves this program.
 
 Usage:
-    py scheduled_check.py            one check if it's inside trading hours (8 AM-8 PM Central), plus one
-                                     end-of-day check in the half hour after 8 PM; otherwise nothing
+    py scheduled_check.py            one check if it's inside the trading window (config.TRADING_HOURS),
+                                     plus one closing check in the half hour after it ends; else nothing
     py scheduled_check.py --force    one check even outside trading hours (the bot itself still
                                      refuses new orders outside them; settlement still runs)
     py scheduled_check.py --resume   clear a halt after a failed risk check, then check
@@ -21,7 +21,7 @@ import pandas as pd
 
 import config
 from bot.data_layer import connect, migrate
-from bot.runner import Runner, hours_text, in_trading_hours
+from bot.runner import Runner, hours_text, in_trading_hours, just_after_end
 from bot.safety import InstanceLock
 
 
@@ -49,11 +49,10 @@ def main(argv=None, now=None, client=None) -> str:
         print("PAPER_MODE is off in config.py, and live trading isn't built. Not starting.")
         return "refused"
     now = pd.Timestamp.now(tz="UTC") if now is None else now
-    if config.TRADING_HOURS and not args.force and not in_trading_hours(now, config.TRADING_HOURS):
-        local = now.tz_convert(config.TRADING_TIMEZONE)
-        if not (local.hour == config.TRADING_HOURS[1] and local.minute < 30):    # end-of-day check runs
-            print(f"Outside trading hours ({hours_text(config.TRADING_HOURS)}). Nothing to do.")
-            return "skipped"
+    if config.TRADING_HOURS and not args.force and not in_trading_hours(now, config.TRADING_HOURS) \
+            and not just_after_end(now, config.TRADING_HOURS):          # the closing check still runs
+        print(f"Outside trading hours ({hours_text(config.TRADING_HOURS)}). Nothing to do.")
+        return "skipped"
     db_path = args.db or config.DB_PATH
     lock = InstanceLock(config.DATA_DIR / "bot.lock") if args.db is None else None
     if lock is not None and not lock.acquire():

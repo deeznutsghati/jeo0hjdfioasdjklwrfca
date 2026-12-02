@@ -1,18 +1,20 @@
 # Paper trading only: pretend orders, no money, no Kalshi account. Runs one check every 30 minutes,
-# 8 AM to 8 PM Central, Monday to Thursday (the weekly market closes Thursday), plus one end-of-day
-# check just after 8 PM. The database lives on the "data" branch between runs.
+# around the clock from Monday 10 AM to Thursday 8:30 PM Central (the weekly market closes Thursday),
+# except 7-8 AM Central: every order is cancelled at 6:30 AM (the 6:37 check records it), before FRED
+# posts the new daily rate, and trading resumes at 8 AM. The database lives on the "data" branch.
 name: Paper bot
 
 on:
   schedule:
-    # GitHub schedules use UTC. These cover 8 AM-8:30 PM Central in both winter and summer time;
-    # the first step skips runs outside those hours. Minute 7 and 37 avoid GitHub's busiest times.
-    - cron: "7,37 13-23 * * 1-4"
-    - cron: "7,37 0-2 * * 2-5"
+    # GitHub schedules use UTC. These cover Monday 9 AM to Thursday 9 PM Central in both winter and
+    # summer time; the first step skips the rest. Minutes 7 and 37 avoid GitHub's busiest times.
+    - cron: "7,37 14-23 * * 1"
+    - cron: "7,37 * * * 2-4"
+    - cron: "7,37 0-2 * * 5"
   workflow_dispatch:
     inputs:
       force:
-        description: "Run a check now, even outside 8 AM-8 PM Central (no new orders outside hours)"
+        description: "Run a check now, even outside the schedule (no new orders 6:30-8 AM Central)"
         type: boolean
         default: false
       resume:
@@ -41,11 +43,14 @@ jobs:
         run: |
           D=$(TZ=America/Chicago date +%u); H=$(TZ=America/Chicago date +%-H); M=$(TZ=America/Chicago date +%-M)
           echo "Central time now: $(TZ=America/Chicago date '+%a %b %d %I:%M %p')"
-          RUN=no
-          if [ "${{ inputs.force }}" = "true" ] || [ "${{ inputs.resume }}" = "true" ]; then RUN=yes
-          elif [ "$D" -le 4 ] && [ "$H" -ge 8 ] && [ "$H" -lt 20 ]; then RUN=yes
-          elif [ "$D" -le 4 ] && [ "$H" -eq 20 ] && [ "$M" -lt 30 ]; then RUN=yes
+          T=$((H * 60 + M))
+          RUN=yes
+          if [ "$D" -ge 5 ]; then RUN=no                                   # Friday-Sunday
+          elif [ "$D" -eq 1 ] && [ "$T" -lt 600 ]; then RUN=no             # Monday before 10 AM
+          elif [ "$D" -eq 4 ] && [ "$T" -ge 1230 ]; then RUN=no            # Thursday from 8:30 PM
+          elif [ "$T" -ge 420 ] && [ "$T" -lt 480 ]; then RUN=no           # 7-8 AM: no trading, nothing to record
           fi
+          if [ "${{ inputs.force }}" = "true" ] || [ "${{ inputs.resume }}" = "true" ]; then RUN=yes; fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
           if [ "$H" -eq 8 ] || [ "${{ inputs.backup }}" = "true" ]; then echo "backup=yes" >> "$GITHUB_OUTPUT"; else echo "backup=no" >> "$GITHUB_OUTPUT"; fi
           echo "Run a check: $RUN"

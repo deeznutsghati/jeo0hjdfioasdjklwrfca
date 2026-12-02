@@ -6,14 +6,15 @@ Kalshi's weekly "30-year mortgage rate this week" markets.
 
 ## Running on GitHub (v7, Dec 2026) — your computer can stay off
 
-The bot runs on GitHub's servers: one check every 30 minutes, 8 AM to 8 PM Central, Monday to
-Thursday, plus one end-of-day check just after 8 PM. Pretend money only: $500 bankroll, up to
-$250 committed per week, pauses below $300.
+The bot runs on GitHub's servers: one check every 30 minutes, around the clock from Monday 10 AM to
+Thursday 8:30 PM Central, except a pause from 6:30 to 8 AM: every order is cancelled at 6:30 AM,
+before FRED posts the new daily mortgage rate (about 7 AM Central), and trading resumes at 8 AM.
+Pretend money only: $500 bankroll, up to $250 committed per week, pauses below $300.
 
 | What | How (on github.com, in the kalshi-mortgage-bot repository) |
 |---|---|
 | See each check | **Actions** tab → **Paper bot** → click a run → the summary shows the estimate, orders and balance. |
-| Run a check now | **Actions** → **Paper bot** → **Run workflow** → **Run workflow**. Tick "force" outside 8 AM-8 PM. |
+| Run a check now | **Actions** → **Paper bot** → **Run workflow** → **Run workflow**. Tick "force" outside the schedule. |
 | Emergency stop | **Code** tab → **Add file** → **Create new file** → name it `STOP` → **Commit changes**. Delete that file to resume. |
 | Resume after a halt | **Actions** → **Paper bot** → **Run workflow** → tick **resume** → **Run workflow** (only after reviewing why). |
 | Get the database | **Code** tab → switch branch to **data** → click `bot.db` → download. Daily copies are kept 30 days under each 8 AM run's **Artifacts**. |

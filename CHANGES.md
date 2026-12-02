@@ -18,6 +18,10 @@ Paper mode only. The prediction model and the edge/spread thresholds are unchang
 5. GitHub: .github/workflows/paper-bot.yml runs every 30 minutes, 8 AM-8 PM Central, Mon-Thu.
    The database is kept on the "data" branch (one commit, replaced each run; never saved if it's
    damaged or has fewer checks than it started with). A daily copy is kept 30 days.
+7. Same day, later: trading around the clock instead of 8 AM-8 PM (config.TRADING_HOURS =
+   ("08:00", "06:30")). Every order expires at 6:30 AM Central, before FRED posts the new daily rate
+   (seen at 7:02 AM Central on Dec 1), and no new orders are placed until 8 AM. GitHub runs every 30
+   minutes from Monday 10 AM to Thursday 8:30 PM Central, skipping 7-8 AM.
 6. Not changed: the backtest still simulates checks around the clock with no volume cap (history
    has no volume data), so its results are the same as before. Older tests run with the $100 pilot
    settings pinned in tests/__init__.py; tests/test_v7.py covers the new settings.

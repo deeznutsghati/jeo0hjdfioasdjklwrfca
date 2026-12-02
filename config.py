@@ -57,8 +57,10 @@ STOP_FILE = ROOT / "STOP"      # kill switch: if a file named STOP is in the bot
 # --- Trading hours (v7) ---
 TRADING_TIMEZONE = "America/Chicago"
 TRADING_TIMEZONE_NAME = "Central"
-TRADING_HOURS = (8, 20)        # new orders only from 8 AM to 8 PM Central; every order expires at 8 PM
-                               # (or at the market's cutoff if that's earlier), so nothing rests overnight
+TRADING_HOURS = ("08:00", "06:30")   # trade around the clock EXCEPT 6:30-8 AM Central. Every order expires
+                               # at 6:30 AM (or the market's cutoff if earlier), before FRED posts the new daily
+                               # rate (seen at 7:02 AM Central on Dec 1, 2026); new orders resume at 8 AM.
+                               # (Dec 1, 2026 first version: (8, 20) = 8 AM-8 PM.)
 
 # --- Safety checks (not trading thresholds) ---
 MAX_ESTIMATE_JUMP = 0.50       # refuse to trade if the estimate is >50 bp from last week's print (likely a data error)

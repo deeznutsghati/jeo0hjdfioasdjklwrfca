@@ -84,7 +84,7 @@ def test_config_ships_v7_values_and_unchanged_strategy():
     c = shipped_config()
     assert (c.BANKROLL, c.MAX_WEEKLY_RISK, c.MAX_PER_STRIKE, c.MAX_CONTRACTS_PER_ORDER, c.PAUSE_BELOW_BALANCE) == \
         (500.0, 250.0, 62.5, 250, 300.0)
-    assert c.TRADING_HOURS == (8, 20) and c.TRADING_TIMEZONE == "America/Chicago" and c.FILL_VOLUME_CAP is True
+    assert c.TRADING_HOURS == ("08:00", "06:30") and c.TRADING_TIMEZONE == "America/Chicago" and c.FILL_VOLUME_CAP is True
     assert c.CHECK_EVERY_MINUTES == 30 and c.PAPER_MODE is True
     # model and trading rules untouched
     assert (c.MIN_EDGE_CENTS, c.TAKE_EDGE_CENTS, c.MAX_SPREAD_CENTS, c.MAX_EDGE_CENTS, c.STRIKE_RANGE) == (5, 10, 6, 20, 0.10)
@@ -149,6 +149,56 @@ def test_orders_expire_at_8pm_central_and_late_trades_do_not_fill():
     cutoff = ts(fake.close) - config.NO_TRADE_FINAL_MINUTES * 60
     new = conn.execute("SELECT DISTINCT expires_ts FROM paper_orders WHERE placed_ts = ?", (ts(at_ct("2026-11-19 08:30")),)).fetchall()
     assert all(e == cutoff for (e,) in new)
+
+
+NIGHT = ("08:00", "06:30")     # the shipped window: all hours except 6:30-8 AM Central
+
+
+def test_overnight_window_helpers():
+    from bot.runner import hours_text, just_after_end
+    assert in_trading_hours(at_ct("2026-11-17 23:00"), NIGHT) and in_trading_hours(at_ct("2026-11-18 06:29"), NIGHT)
+    assert not in_trading_hours(at_ct("2026-11-18 06:30"), NIGHT) and not in_trading_hours(at_ct("2026-11-18 07:59"), NIGHT)
+    assert in_trading_hours(at_ct("2026-11-18 08:00"), NIGHT)
+    assert day_end_ts(at_ct("2026-11-17 10:00"), NIGHT) == ts(at_ct("2026-11-18 06:30"))
+    assert day_end_ts(at_ct("2026-11-18 05:00"), NIGHT) == ts(at_ct("2026-11-18 06:30"))
+    assert next_open_ts(at_ct("2026-11-18 06:30"), NIGHT) == ts(at_ct("2026-11-18 08:00"))
+    assert just_after_end(at_ct("2026-11-18 06:37"), NIGHT) and not just_after_end(at_ct("2026-11-18 07:07"), NIGHT)
+    assert hours_text(NIGHT) == "all hours except 6:30 AM-8 AM Central" and hours_text(HOURS) == "8 AM-8 PM Central"
+    assert day_end_ts(at_ct("2026-03-09 10:00"), NIGHT) == ts(at_ct("2026-03-10 06:30"))      # after the clocks change
+
+
+def test_overnight_orders_expire_at_630_before_the_new_daily_rate():
+    tmp, conn, fake, r, _ = setup()
+    r.trading_hours = NIGHT
+    assert r.check(at_ct("2026-11-17 10:00")) == "traded"
+    exp = {e for (e,) in conn.execute("SELECT expires_ts FROM paper_orders")}
+    assert exp == {ts(at_ct("2026-11-18 06:30"))}                       # rests overnight, gone before the new rate
+    assert r.check(at_ct("2026-11-17 23:00")) != "closed"                 # trades at night
+    posts = conn.execute("SELECT id, ticker, side, price FROM paper_orders WHERE status = 'open'").fetchall()
+    assert len(posts) >= 2
+    (a_id, a_t, a_side, a_px), (b_id, b_t, b_side, b_px) = posts[:2]
+    fake.candles[a_t] = [candle(ts(at_ct("2026-11-18 08:00")), a_side, a_px, None)]     # trade after 6:30: doesn't count
+    fake.candles[b_t] = [candle(ts(at_ct("2026-11-18 06:00")), b_side, b_px, None)]     # before 6:30: counts
+    assert r.check(at_ct("2026-11-18 07:00")) == "closed" and count(conn, "status='open'") == 0
+    note = dict(conn.execute("SELECT id, status_note FROM paper_orders WHERE id IN (?, ?)", (a_id, b_id)).fetchall())
+    status = dict(conn.execute("SELECT id, status FROM paper_orders WHERE id IN (?, ?)", (a_id, b_id)).fetchall())
+    assert status[a_id] == "cancelled" and note[a_id] == "expired at end of trading hours (all hours except 6:30 AM-8 AM Central)"
+    assert status[b_id] == "filled"
+    n = count(conn)
+    assert r.check(at_ct("2026-11-18 07:45")) == "closed" and count(conn) == n          # no new orders before 8 AM
+    assert r.check(at_ct("2026-11-18 08:00")) != "closed"
+    # the night before the market's last day: orders still expire at 6:30, earlier than the market's cutoff
+    r.check(at_ct("2026-11-18 21:00"))
+    late = {e for (e,) in conn.execute("SELECT expires_ts FROM paper_orders WHERE placed_ts = ?", (ts(at_ct("2026-11-18 21:00")),))}
+    assert late <= {ts(at_ct("2026-11-19 06:30"))}
+
+
+def test_loop_mode_skips_only_the_morning_pause():
+    tmp, conn, fake, r, _ = setup()
+    r.trading_hours = NIGHT
+    assert r.next_wake(ts(at_ct("2026-11-17 23:10"))) == ts(at_ct("2026-11-17 23:30"))
+    assert r.next_wake(ts(at_ct("2026-11-18 06:10"))) == ts(at_ct("2026-11-18 06:30"))   # closing check at 6:30
+    assert r.next_wake(ts(at_ct("2026-11-18 06:30"))) == ts(at_ct("2026-11-18 08:00"))
 
 
 def test_loop_mode_sleeps_overnight():
@@ -265,6 +315,17 @@ def test_no_volume_reported_means_no_fill_and_cap_off_keeps_old_rule():
 
 
 # ---------- the scheduled one-check script ----------
+
+def test_scheduled_check_with_the_overnight_window():
+    tmp, conn, fake, r, _ = setup()
+    db = str(Path(tmp.name) / "t.db")
+    with settings(TRADING_HOURS=NIGHT), fred([]), contextlib.redirect_stdout(io.StringIO()):
+        assert scheduled_check.main(["--db", db], now=at_ct("2026-11-17 23:07"), client=fake) in ("traded", "no-trade")
+        assert scheduled_check.main(["--db", db], now=at_ct("2026-11-18 06:37"), client=fake) == "closed"
+        assert count(conn, "status='open'") == 0
+        assert scheduled_check.main(["--db", db], now=at_ct("2026-11-18 07:07"), client=fake) == "skipped"
+        assert scheduled_check.main(["--db", db], now=at_ct("2026-11-18 08:07"), client=fake) in ("traded", "no-trade")
+
 
 def test_scheduled_check_runs_only_in_hours_and_restores_state():
     tmp, conn, fake, r, _ = setup()

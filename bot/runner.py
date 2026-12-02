@@ -62,31 +62,73 @@ def _local(t) -> pd.Timestamp:
     return t.tz_convert(config.TRADING_TIMEZONE)
 
 
+def _minutes(x) -> int:
+    """A time of day as minutes after midnight: 8, (6, 30) or "06:30"."""
+    if isinstance(x, str):
+        h, m = x.split(":")
+        return int(h) * 60 + int(m)
+    if isinstance(x, (tuple, list)):
+        return int(x[0]) * 60 + int(x[1])
+    return int(x) * 60
+
+
+def _span(hours) -> tuple[int, int]:
+    return _minutes(hours[0]), _minutes(hours[1])
+
+
 def in_trading_hours(now, hours) -> bool:
-    """True if `now` is inside [start hour, end hour) local time, or if there are no hours set."""
+    """True if `now` is inside the trading window (local time), or if there is none.
+    (start, end) with start < end is a daytime window, e.g. 8 AM-8 PM. With start > end it runs
+    through midnight, e.g. ("08:00", "06:30") = all day except 6:30-8 AM."""
     if not hours:
         return True
-    return hours[0] <= _local(now).hour < hours[1]
+    start, end = _span(hours)
+    loc = _local(now)
+    t = loc.hour * 60 + loc.minute
+    return start <= t < end if start < end else (t >= start or t < end)
+
+
+def _next_at(now, minutes: int) -> int:
+    """Unix time of the next moment after `now` when the local clock reads `minutes` after midnight."""
+    loc = _local(now)
+    at = lambda d: d.replace(hour=minutes // 60, minute=minutes % 60, second=0, microsecond=0, nanosecond=0)
+    t = at(loc)
+    if t <= loc:
+        t = at(loc + pd.Timedelta(days=1))
+    return _ts(t)
 
 
 def day_end_ts(now, hours) -> int:
-    """Unix time of today's end of trading (local), e.g. 8 PM Central."""
-    return _ts(_local(now).replace(hour=hours[1], minute=0, second=0, microsecond=0, nanosecond=0))
+    """Unix time of the next end of the trading window (local), e.g. 8 PM or 6:30 AM Central."""
+    return _next_at(now, _span(hours)[1])
 
 
 def next_open_ts(now, hours) -> int:
-    """Unix time of the next start of trading (local), e.g. 8 AM Central today or tomorrow."""
+    """Unix time of the next start of the trading window (local), e.g. 8 AM Central."""
+    return _next_at(now, _span(hours)[0])
+
+
+def is_window_end(ts_, hours) -> bool:
+    """True if this time is exactly the end of the trading window (an order expiring then)."""
+    loc = _local(ts_)
+    return loc.hour * 60 + loc.minute == _span(hours)[1] and loc.second == 0
+
+
+def just_after_end(now, hours, minutes: int = 30) -> bool:
+    """True in the first `minutes` after the window ends (the closing check that records expiries)."""
+    start, end = _span(hours)
     loc = _local(now)
-    opening = loc.replace(hour=hours[0], minute=0, second=0, microsecond=0, nanosecond=0)
-    if opening <= loc:
-        nxt = (loc + pd.Timedelta(days=1)).replace(hour=hours[0], minute=0, second=0, microsecond=0, nanosecond=0)
-        opening = nxt
-    return _ts(opening)
+    return 0 <= (loc.hour * 60 + loc.minute - end) % 1440 < minutes
 
 
 def hours_text(hours) -> str:
-    h = lambda x: f"{(x - 1) % 12 + 1} {'AM' if x < 12 else 'PM'}"
-    return f"{h(hours[0])}-{h(hours[1])} {config.TRADING_TIMEZONE_NAME}"
+    def h(m):
+        hh, mm = divmod(m, 60)
+        return f"{(hh - 1) % 12 + 1}{':%02d' % mm if mm else ''} {'AM' if hh < 12 else 'PM'}"
+    start, end = _span(hours)
+    if start < end:
+        return f"{h(start)}-{h(end)} {config.TRADING_TIMEZONE_NAME}"
+    return f"all hours except {h(end)}-{h(start)} {config.TRADING_TIMEZONE_NAME}"
 
 
 def _finite(*xs) -> bool:
@@ -307,8 +349,7 @@ class Runner:
                 self._close(o, "cancelled: placed by an older version without a cutoff", now_ts, cid, "expire")
                 n += 1
                 continue
-            day_end = bool(self.trading_hours) and _local(o["expires_ts"]).hour == self.trading_hours[1] \
-                and _local(o["expires_ts"]).minute == 0
+            day_end = bool(self.trading_hours) and is_window_end(o["expires_ts"], self.trading_hours)
             what = f"expired at end of trading hours ({hours_text(self.trading_hours)})" if day_end else None
             try:
                 if self.volume_cap:
