@@ -19,6 +19,10 @@ on:
         description: "Clear a halt after a failed risk check (only after reviewing why it halted)"
         type: boolean
         default: false
+      backup:
+        description: "Also keep a backup copy of the database from this run (30 days)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,10 +47,10 @@ jobs:
           elif [ "$D" -le 4 ] && [ "$H" -eq 20 ] && [ "$M" -lt 30 ]; then RUN=yes
           fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
-          if [ "$H" -eq 8 ]; then echo "backup=yes" >> "$GITHUB_OUTPUT"; else echo "backup=no" >> "$GITHUB_OUTPUT"; fi
+          if [ "$H" -eq 8 ] || [ "${{ inputs.backup }}" = "true" ]; then echo "backup=yes" >> "$GITHUB_OUTPUT"; else echo "backup=no" >> "$GITHUB_OUTPUT"; fi
           echo "Run a check: $RUN"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.hours.outputs.run == 'yes'
 
       - name: Restore the database from the data branch
@@ -54,7 +58,7 @@ jobs:
         if: steps.hours.outputs.run == 'yes'
         run: bash ci/restore_db.sh origin
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: steps.hours.outputs.run == 'yes'
         with:
           python-version: "3.12"
@@ -76,7 +80,7 @@ jobs:
 
       - name: Daily backup copy (kept 30 days)
         if: always() && steps.restore.outcome == 'success' && steps.hours.outputs.backup == 'yes'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: bot-db-${{ github.run_id }}
           path: data/bot.db
