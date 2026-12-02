@@ -316,3 +316,26 @@ def test_shadow_reproduces_a_v7_paper_run():
             assert parts > 0 and closed > 0 and eod > 0          # partial fills, closed hours and 8 PM expiries all happened
             res, _ = ts_._shadow(db, markets, candles, Path(tmp) / "out")
             assert res["reproduction"]["match"], res["reproduction"]
+
+
+def test_connection_test_is_read_only_and_reports_failures():
+    import connection_test
+    import pandas as pd_
+    from tests.test_safety import RELEASE, ACTUAL
+    from tests.fakes import FakeLive
+    fake = FakeLive(RELEASE, ACTUAL, ACTUAL)
+
+    def fetch(s):
+        if s == config.TREASURY_10Y_SERIES:
+            raise TimeoutError("read timed out")
+        return pd_.DataFrame({"obs_date": ["2026-11-30"], "value": [7.16]})
+    with contextlib.redirect_stdout(io.StringIO()):
+        res = connection_test.main(fetch=fetch, client=fake)
+    assert res[config.PMMS_SERIES].startswith("OK") and res[config.TREASURY_10Y_SERIES].startswith("FAIL")
+    assert all(res[k].startswith("OK") for k in ("Kalshi market list", "Kalshi order book", "Kalshi trade data"))
+    fake.fail = {"markets"}
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert connection_test.main(fetch=fetch, client=fake)["Kalshi"].startswith("FAIL")
+    src = Path(connection_test.__file__).read_text()
+    for bad in ("connect(", "INSERT", "create_order", ".post(", "/portfolio"):
+        assert bad not in src, bad                    # no database, no orders
