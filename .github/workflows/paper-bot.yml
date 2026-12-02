@@ -1,0 +1,83 @@
+# Paper trading only: pretend orders, no money, no Kalshi account. Runs one check every 30 minutes,
+# 8 AM to 8 PM Central, Monday to Thursday (the weekly market closes Thursday), plus one end-of-day
+# check just after 8 PM. The database lives on the "data" branch between runs.
+name: Paper bot
+
+on:
+  schedule:
+    # GitHub schedules use UTC. These cover 8 AM-8:30 PM Central in both winter and summer time;
+    # the first step skips runs outside those hours. Minute 7 and 37 avoid GitHub's busiest times.
+    - cron: "7,37 13-23 * * 1-4"
+    - cron: "7,37 0-2 * * 2-5"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run a check now, even outside 8 AM-8 PM Central (no new orders outside hours)"
+        type: boolean
+        default: false
+      resume:
+        description: "Clear a halt after a failed risk check (only after reviewing why it halted)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-bot
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Inside trading hours?
+        id: hours
+        run: |
+          D=$(TZ=America/Chicago date +%u); H=$(TZ=America/Chicago date +%-H); M=$(TZ=America/Chicago date +%-M)
+          echo "Central time now: $(TZ=America/Chicago date '+%a %b %d %I:%M %p')"
+          RUN=no
+          if [ "${{ inputs.force }}" = "true" ] || [ "${{ inputs.resume }}" = "true" ]; then RUN=yes
+          elif [ "$D" -le 4 ] && [ "$H" -ge 8 ] && [ "$H" -lt 20 ]; then RUN=yes
+          elif [ "$D" -le 4 ] && [ "$H" -eq 20 ] && [ "$M" -lt 30 ]; then RUN=yes
+          fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          if [ "$H" -eq 8 ]; then echo "backup=yes" >> "$GITHUB_OUTPUT"; else echo "backup=no" >> "$GITHUB_OUTPUT"; fi
+          echo "Run a check: $RUN"
+
+      - uses: actions/checkout@v4
+        if: steps.hours.outputs.run == 'yes'
+
+      - name: Restore the database from the data branch
+        id: restore
+        if: steps.hours.outputs.run == 'yes'
+        run: bash ci/restore_db.sh origin
+
+      - uses: actions/setup-python@v5
+        if: steps.hours.outputs.run == 'yes'
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        if: steps.hours.outputs.run == 'yes'
+        run: pip install -r requirements.txt
+
+      - name: Paper check
+        if: steps.hours.outputs.run == 'yes'
+        run: python scheduled_check.py ${{ inputs.force && '--force' || '' }} ${{ inputs.resume && '--resume' || '' }}
+
+      - name: Save the database to the data branch
+        if: always() && steps.restore.outcome == 'success'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/save_db.sh "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${{ steps.restore.outputs.checks_before }}"
+
+      - name: Daily backup copy (kept 30 days)
+        if: always() && steps.restore.outcome == 'success' && steps.hours.outputs.backup == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-db-${{ github.run_id }}
+          path: data/bot.db
+          retention-days: 30
