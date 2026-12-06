@@ -1,3 +1,25 @@
+# Changes: gas paper bot + AAA logger (Dec 6, 2026)
+
+A second, separate paper bot for Kalshi's weekly US gas price market (KXAAAGASW). Paper mode only:
+it has no order-sending code. The mortgage bot's code, settings, model, thresholds, rules, workflow,
+database and "data" branch are not changed (the only shared file edited is tests/run_all.py, to add
+tests/test_gas.py).
+
+1. Files: gas_config.py (settings), gas/ (model, AAA reader, database, check), gas_check.py (one check),
+   ci/restore_gas_db.sh + ci/save_gas_db.sh, .github/workflows/gas-bot.yml, tests/test_gas.py.
+2. Model: identical to the Dec 4, 2026 backtest (same numbers on real FRED data for 5 test weeks).
+   Uses FRED wholesale gas through the Tuesday before settlement only. That backtest LOST to the market;
+   Cooper chose to paper-trade it anyway (Dec 6, 2026) to see live results.
+3. Rule as backtested: buy at the ask (taker fee) when the model's edge is over 10 cents before fees;
+   one buy per strike per week; only from Wednesday 2 PM to the end of Friday, Central.
+4. Money: $5,000 pretend bankroll, $250 per buy, no weekly cap and no stop-loss: it trades until the
+   money runs out. A buy takes at most the contracts Kalshi shows offered at that price.
+5. Logger: every run saves every strike's bid/ask/size; once a day after 2:30 AM Central it records AAA's
+   national average from gasprices.aaa.com (and the page's "yesterday" value, to fill a missed day).
+   The AAA reader could not be tried against AAA's real page before release; the first GitHub run is the test.
+6. GitHub: gas-bot.yml runs every 30 minutes, every day (:22 and :52). Database: data/gas.db on its own
+   "gas-data" branch. Emergency stop: a file named STOP_GAS (the mortgage bot's STOP doesn't affect it).
+
 # Changes: v7 — $500 pretend bankroll, trading hours, runs on GitHub (Dec 1, 2026)
 
 Paper mode only. The prediction model and the edge/spread thresholds are unchanged.

@@ -20,6 +20,20 @@ Pretend money only: $500 bankroll, up to $250 committed per week, pauses below $
 | Get the database | **Code** tab → switch branch to **data** → click `bot.db` → download. Daily copies are kept 30 days under each 8 AM run's **Artifacts**. |
 | Stop it completely | **Actions** → **Paper bot** → **...** → **Disable workflow**. |
 
+## Gas paper bot (Dec 2026) — separate from the mortgage bot
+
+Paper-trades Kalshi's weekly US gas price market (KXAAAGASW) and logs AAA's daily national average.
+$5,000 pretend money, $250 per buy, no stop. Buys only Wednesday 2 PM to Friday night Central.
+Its Dec 4, 2026 backtest lost to the market, so expect losses; it runs to collect live results and data.
+
+| What | How (on github.com) |
+|---|---|
+| See each check | **Actions** → **Gas paper bot** → click a run → the summary shows the forecast, buys and balance. |
+| Run a check now | **Actions** → **Gas paper bot** → **Run workflow** → **Run workflow**. |
+| Emergency stop | **Code** → **Add file** → **Create new file** → name it `STOP_GAS` → **Commit changes**. Delete it to resume. |
+| Get the database | **Code** → switch branch to **gas-data** → click `gas.db` → download. |
+| Stop it completely | **Actions** → **Gas paper bot** → **...** → **Disable workflow**. |
+
 ## Everyday use (old way: on your own computer)
 
 | What | How |

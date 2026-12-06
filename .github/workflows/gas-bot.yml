@@ -1,0 +1,46 @@
+# Gas paper bot (Kalshi KXAAAGASW). Paper trading only: pretend orders, no money, no Kalshi account.
+# Runs every 30 minutes, every day. Every run records Kalshi's gas prices; once a day (after 2:30 AM Central)
+# it records AAA's national average. It only buys from Wednesday 2 PM to the end of Friday, Central.
+# Its database lives on the "gas-data" branch, separate from the mortgage bot's "data" branch.
+# Emergency stop: add a file named STOP_GAS to the repository (the mortgage bot's STOP file doesn't affect it).
+name: Gas paper bot
+
+on:
+  schedule:
+    - cron: "22,52 * * * *"     # every 30 minutes; :22/:52 keeps clear of the mortgage bot's :07/:37 runs
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gas-paper-bot
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Restore the gas database from the gas-data branch
+        id: restore
+        run: bash ci/restore_gas_db.sh origin
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Gas paper check
+        run: python gas_check.py
+
+      - name: Save the gas database to the gas-data branch
+        if: always() && steps.restore.outcome == 'success'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/save_gas_db.sh "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${{ steps.restore.outputs.checks_before }}"

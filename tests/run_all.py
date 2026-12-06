@@ -2,14 +2,14 @@
 import time
 import traceback
 
-from tests import (test_backtest_sim, test_fixes, test_fred_and_failures, test_performance, test_pipeline,
-                   test_safety, test_shadow, test_v7)
+from tests import (test_backtest_sim, test_fixes, test_fred_and_failures, test_gas, test_performance,
+                   test_pipeline, test_safety, test_shadow, test_v7)
 
 
 def main():
     passed, failed = 0, []
     for mod in (test_pipeline, test_safety, test_backtest_sim, test_fixes, test_performance, test_shadow,
-                test_fred_and_failures, test_v7):
+                test_fred_and_failures, test_v7, test_gas):
         for name, fn in list(vars(mod).items()):
             if name.startswith("test_") and callable(fn):
                 t0 = time.time()
