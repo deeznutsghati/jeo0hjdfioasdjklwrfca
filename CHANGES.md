@@ -1,3 +1,13 @@
+# Changes: gas bot keeps working when FRED refuses a download (Dec 21, 2026)
+
+Gas bot only. The model, edge, money and trading window are unchanged; so is the mortgage bot.
+FRED refused the gas bot's download (HTTP 403) on two checks on Fri Dec 18, so those checks couldn't trade.
+
+1. A refused download is retried after 5 and then 15 seconds (gas_config.FRED_RETRY_WAITS).
+2. Every good download is saved in gas.db (new table fred_cache, one copy per series). If the retries fail, the check
+   uses that copy, only if it already holds this week's inputs. An older copy is never traded on.
+3. The check's message says when a saved copy was used. Tests: three new ones in tests/test_gas.py.
+
 # Changes: gas paper bot + AAA logger (Dec 6, 2026)
 
 A second, separate paper bot for Kalshi's weekly US gas price market (KXAAAGASW). Paper mode only:

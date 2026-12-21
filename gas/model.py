@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import math
+import time
 
 import numpy as np
 import pandas as pd
@@ -34,10 +35,17 @@ def parse_fred_csv(text: str) -> pd.Series:
     return s
 
 
-def fetch_fred(series_id: str, timeout: int = 30) -> pd.Series:
-    r = requests.get(C.FRED_CSV_URL.format(series_id=series_id), timeout=timeout)
-    r.raise_for_status()
-    return parse_fred_csv(r.text)
+def fetch_fred(series_id: str, timeout: int = 30, sleep=time.sleep) -> pd.Series:
+    """Download one FRED series. FRED sometimes refuses GitHub's requests (HTTP 403) for a while: wait and retry."""
+    for wait in (*C.FRED_RETRY_WAITS, None):
+        try:
+            r = requests.get(C.FRED_CSV_URL.format(series_id=series_id), timeout=timeout)
+            r.raise_for_status()
+            return parse_fred_csv(r.text)
+        except requests.RequestException:
+            if wait is None:
+                raise
+            sleep(wait)
 
 
 def wholesale_from(ny: pd.Series, gc: pd.Series) -> pd.Series:

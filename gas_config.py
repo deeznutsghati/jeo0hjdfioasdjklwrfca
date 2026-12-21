@@ -16,6 +16,7 @@ KALSHI_BASE_URL = "https://api.elections.kalshi.com/trade-api/v2"
 SERIES = "KXAAAGASW"
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
 WHOLESALE_SERIES = ["DGASNYH", "DGASUSGULF"]   # NY Harbor + Gulf Coast gasoline spot, averaged
+FRED_RETRY_WAITS = (5, 15)                     # seconds to wait before each retry when FRED refuses a download
 RETAIL_SERIES = "GASREGW"                      # EIA weekly US regular retail (Monday)
 AAA_URL = "https://gasprices.aaa.com/"
 AAA_FETCH_AFTER = "02:30"   # AAA updates the national average about 3 AM Eastern (2 AM Central)

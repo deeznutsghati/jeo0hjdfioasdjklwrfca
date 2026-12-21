@@ -1,8 +1,12 @@
 """SQLite database for the gas paper bot (data/gas.db). Separate from the mortgage bot's bot.db."""
 from __future__ import annotations
 
+import json
 import sqlite3
+import zlib
 from pathlib import Path
+
+import pandas as pd
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS checks (
@@ -53,6 +57,11 @@ CREATE TABLE IF NOT EXISTS positions (
     result TEXT, payout REAL, settled_ts TEXT,
     UNIQUE (ticker)                -- one buy per strike, ever (each strike belongs to one week)
 );
+CREATE TABLE IF NOT EXISTS fred_cache (   -- last good download of each FRED series, used when FRED refuses a request
+    series_id TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,      -- UTC
+    data BLOB NOT NULL             -- zlib-compressed JSON [[date, value], ...]
+);
 """
 
 
@@ -62,6 +71,22 @@ def connect(path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     return conn
+
+
+def save_fred(conn, series_id: str, s: pd.Series, now) -> None:
+    rows = [[str(d.date()), float(v)] for d, v in s.items()]
+    conn.execute("INSERT OR REPLACE INTO fred_cache VALUES (?,?,?)",
+                 (series_id, str(now), zlib.compress(json.dumps(rows).encode())))
+    conn.commit()
+
+
+def load_fred(conn, series_id: str):
+    """(series, fetched_at) from the last good download, or None."""
+    row = conn.execute("SELECT data, fetched_at FROM fred_cache WHERE series_id = ?", (series_id,)).fetchone()
+    if row is None:
+        return None
+    rows = json.loads(zlib.decompress(row[0]))
+    return pd.Series([v for _, v in rows], index=pd.to_datetime([d for d, _ in rows])), row[1]
 
 
 def balance(conn, bankroll: float) -> float:

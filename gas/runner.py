@@ -17,7 +17,7 @@ import pandas as pd
 import gas_config as C
 from gas import aaa as aaa_mod
 from gas import model as M
-from gas.store import balance
+from gas.store import balance, load_fred, save_fred
 
 DAY = pd.Timedelta(days=1)
 
@@ -53,6 +53,7 @@ class GasRunner:
     def __init__(self, conn, client, fred_fn=M.fetch_fred, aaa_fn=aaa_mod.fetch, stop_file=C.STOP_FILE):
         self.conn, self.client = conn, client
         self.fred_fn, self.aaa_fn, self.stop_file = fred_fn, aaa_fn, stop_file
+        self.now = pd.Timestamp.now(tz="UTC")
         self.notes: list[str] = []
         self.problems: list[str] = []
 
@@ -133,6 +134,22 @@ class GasRunner:
         self.conn.commit()
 
     # ---------- 4. trading ----------
+    def _fred(self, series_id: str, T) -> pd.Series:
+        """A FRED series; if the download fails, the last good copy, but only when that copy already holds this week's
+        inputs (wholesale through Tuesday T-6, retail for Monday T-7). Otherwise the check fails as before: no buys."""
+        try:
+            s = self.fred_fn(series_id)
+        except Exception as exc:
+            saved = load_fred(self.conn, series_id)
+            need = T - (7 if series_id == C.RETAIL_SERIES else 6) * DAY
+            if saved is None or saved[0].index.max() < need:
+                raise
+            self.notes.append(f"FRED download of {series_id} failed ({type(exc).__name__}); "
+                              f"used the copy saved {saved[1][:16]} UTC")
+            return saved[0]
+        save_fred(self.conn, series_id, s, self.now)
+        return s
+
     def anchor(self, T):
         """AAA's price on Monday T-7: Kalshi's settlement value, else our own AAA log, else EIA + 1.5 cents."""
         prev = T - 7 * DAY
@@ -143,7 +160,7 @@ class GasRunner:
         row = self.conn.execute("SELECT regular FROM aaa_daily WHERE as_of = ?", (str(prev.date()),)).fetchone()
         if row:
             return float(row[0]), "aaa log"
-        r = self.fred_fn(C.RETAIL_SERIES)
+        r = self._fred(C.RETAIL_SERIES, T)
         v = M.retail_monday(r, prev)
         if math.isfinite(v):
             return v + C.AAA_EIA_OFFSET, "eia + offset"
@@ -157,7 +174,7 @@ class GasRunner:
         if cash < 1:
             self.notes.append(f"Balance ${cash:.2f}: out of pretend money, no new buys.")
             return
-        ny, gc, r = (self.fred_fn(s) for s in (*C.WHOLESALE_SERIES, C.RETAIL_SERIES))
+        ny, gc, r = (self._fred(s, T) for s in (*C.WHOLESALE_SERIES, C.RETAIL_SERIES))
         f = M.forecast(M.wholesale_from(ny, gc), r, T)
         a0, src = self.anchor(T)
         self.conn.execute("INSERT OR REPLACE INTO forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -201,6 +218,7 @@ class GasRunner:
         if not C.PAPER_MODE:
             return "refused"
         now = pd.Timestamp.now(tz="UTC") if now is None else now
+        self.now = now
         self._step("settle", self.settle, now)
         self._step("AAA", self.log_aaa, now)
         event = self._step("find this week's market", self.current_event, now)

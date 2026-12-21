@@ -7,15 +7,17 @@ import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
+import requests
 
 import gas_config as C
 import gas_check
 from gas import aaa, model as M
 from gas.runner import GasRunner, event_ticker_for, fee, settle_day, window
-from gas.store import balance, connect
+from gas.store import balance, connect, save_fred
 
 ROOT = Path(__file__).resolve().parent.parent
 T = pd.Timestamp("2026-12-07")                    # a settlement Monday
@@ -244,6 +246,62 @@ def test_gas_no_trade_when_fred_is_late_or_close_date_is_wrong():
     conn, cl = db(), FakeClient([bad])
     assert runner(conn, cl).check(central("2026-12-02 15:00")) == "failed"
     assert conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 0
+
+
+def refusing(fred, *bad):
+    def fn(sid):
+        if sid in bad:
+            raise requests.HTTPError("403 Client Error: Forbidden")
+        return fred(sid)
+    return fn
+
+
+ALL_FRED = ("DGASNYH", "DGASUSGULF", "GASREGW")
+
+
+def test_gas_uses_saved_fred_copy_when_refused_with_identical_forecast_and_buys():
+    def run(second_fred):
+        conn = db()
+        far, near = market(3.30, 0.98, 0.99), market(3.30, 0.80, 0.82)     # nothing to buy, then something
+        runner(conn, FakeClient([far])).check(central("2026-12-02 15:00"))
+        out = runner(conn, FakeClient([near]), fred=second_fred).check(central("2026-12-02 15:30"))
+        f = conn.execute("SELECT anchor, mu, sd, wholesale_through, dw1, dw2, margin, dr1 FROM forecasts ORDER BY ts DESC").fetchone()
+        p = conn.execute("SELECT ticker, side, price, contracts, p_model FROM positions").fetchall()
+        return out, tuple(f), [tuple(x) for x in p], conn.execute("SELECT message FROM checks ORDER BY id DESC").fetchone()[0]
+    good, one, every = run(fake_fred()), run(refusing(fake_fred(), "DGASNYH")), run(refusing(fake_fred(), *ALL_FRED))
+    assert good[2] and good[:3] == one[:3] == every[:3]
+    assert "used the copy saved" not in good[3] and one[3].count("used the copy saved") == 1
+    assert every[3].count("used the copy saved") == 3
+
+
+def test_gas_old_or_missing_fred_copy_is_never_traded_on():
+    conn, cl = db(), FakeClient([market(3.30, 0.80, 0.82)])
+    assert runner(conn, cl, fred=refusing(fake_fred(), "DGASNYH")).check(central("2026-12-02 15:00")) == "failed"   # no copy yet
+    for sid in ALL_FRED:                                                    # copies from before this week's data
+        save_fred(conn, sid, fake_fred(through="2026-11-27")(sid), "2026-11-28 00:00")
+    for bad in (*[(s,) for s in ALL_FRED], ALL_FRED):
+        assert runner(conn, cl, fred=refusing(fake_fred(), *bad)).check(central("2026-12-02 15:30")) == "failed", bad
+        for sid in ALL_FRED:
+            save_fred(conn, sid, fake_fred(through="2026-11-27")(sid), "2026-11-28 00:00")
+    assert conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 0
+
+
+def test_gas_fred_download_retries_then_gives_up():
+    class R:
+        def __init__(self, code):
+            self.code, self.text = code, "DATE,X\n2026-12-01,2.5\n"
+
+        def raise_for_status(self):
+            if self.code != 200:
+                raise requests.HTTPError(f"{self.code} Client Error")
+    for codes, ok in (([200], True), ([403, 200], True), ([403, 403, 200], True), ([403, 403, 403], False)):
+        left, waits = list(codes), []
+        with mock.patch.object(M.requests, "get", lambda *a, **k: R(left.pop(0))):
+            try:
+                assert M.fetch_fred("X", sleep=waits.append).iloc[0] == 2.5 and ok
+            except requests.HTTPError:
+                assert not ok
+        assert left == [] and waits == list(C.FRED_RETRY_WAITS)[:len(codes) - 1]
 
 
 def test_gas_anchor_falls_back_to_aaa_log_then_eia():
